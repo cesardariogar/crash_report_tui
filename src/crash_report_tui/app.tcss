@@ -1,0 +1,153 @@
+/* Crash Report TUI Styles */
+
+Screen {
+    background: $surface;
+}
+
+#main_container {
+    layout: vertical;
+    height: 1fr;
+    padding: 1;
+}
+
+#header {
+    height: 3;
+    layout: horizontal;
+    padding: 0 1;
+}
+
+.title {
+    text-style: bold;
+    color: $primary;
+    width: auto;
+}
+
+.search-input {
+    width: 40;
+    margin-left: 2;
+}
+
+#table_container {
+    height: 1fr;
+    border: solid $primary;
+    padding: 0;
+}
+
+#status_bar {
+    height: 1;
+    dock: bottom;
+    background: $surface;
+    color: $text-muted;
+    padding: 0 1;
+}
+
+CrashTable {
+    height: 100%;
+}
+
+CrashTable > .datatable--header {
+    background: $primary;
+    color: $text;
+    text-style: bold;
+}
+
+CrashTable > .datatable--row-highlighted {
+    background: $boost;
+}
+
+CrashTable > .datatable--cursor {
+    background: $accent;
+    color: $text;
+}
+
+#detail_container {
+    layout: vertical;
+    height: 1fr;
+    padding: 1;
+}
+
+#detail_header {
+    height: 3;
+    layout: horizontal;
+    align: left middle;
+    padding: 0 1;
+}
+
+#detail_header .title {
+    text-style: bold;
+    color: $primary;
+    width: 1fr;
+}
+
+.signal-badge {
+    background: $error;
+    color: $text;
+    padding: 0 1;
+    text-style: bold;
+    border: tall $error;
+    margin-left: 1;
+}
+
+#detail_tabs {
+    height: 1fr;
+}
+
+.tab-content {
+    padding: 1;
+    height: 1fr;
+}
+
+.overview-content {
+    color: $text;
+}
+
+.registers-content {
+    color: $text;
+}
+
+.raw-content {
+    color: $text-muted;
+}
+
+DataTable {
+    height: 100%;
+}
+
+DataTable > .datatable--header {
+    background: $primary;
+    color: $text;
+    text-style: bold;
+}
+
+DataTable > .datatable--row-highlighted {
+    background: $boost;
+}
+
+DataTable > .datatable--cursor {
+    background: $accent;
+    color: $text;
+}
+
+VerticalScroll {
+    height: 1fr;
+    border: solid $primary;
+    padding: 0;
+}
+
+Input {
+    background: $surface;
+    border: solid $primary;
+}
+
+Input:focus {
+    border: solid $accent;
+}
+
+Footer {
+    background: $surface;
+}
+
+Header {
+    background: $surface;
+    border-bottom: solid $primary;
+}
