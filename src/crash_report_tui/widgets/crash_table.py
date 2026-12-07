@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from textual.widgets import DataTable
+from textual.widgets.data_table import ColumnKey
 
 from crash_report_tui.models import CrashReport
 from crash_report_tui.utils import format_timestamp
@@ -18,7 +19,8 @@ class CrashTable(DataTable):
         self.show_header = True
         self.cursor_type = "row"
         self.zebra_stripes = True
-        self.add_columns(
+        columns = self.add_columns(
+            "Sel",
             "Time",
             "PID",
             "Signal",
@@ -27,10 +29,12 @@ class CrashTable(DataTable):
             "Symbols",
             "ID",
         )
+        self.selection_column_key: ColumnKey = columns[0]
 
-    def add_crash(self, crash: CrashReport) -> None:
+    def add_crash(self, crash: CrashReport, *, marked: bool = False) -> None:
         """Add a crash report as a row."""
         self.add_row(
+            "☑" if marked else "☐",
             format_timestamp(crash.timestamp, relative=True),
             str(crash.pid),
             crash.signal.name,

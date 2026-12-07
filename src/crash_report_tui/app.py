@@ -6,7 +6,7 @@ from textual.app import App
 from textual.binding import Binding
 
 from crash_report_tui.models import CrashReport
-from crash_report_tui.parser import Parser
+from crash_report_tui.parser import DeleteResult, Parser
 from crash_report_tui.screens.crash_detail import CrashDetailScreen
 from crash_report_tui.screens.crash_list import CrashListScreen
 
@@ -70,6 +70,19 @@ class CrashReportApp(App):
     async def action_refresh(self) -> None:
         """Refresh crash list."""
         await self.refresh_crashes()
+
+    async def delete_crashes(
+        self, crashes: list[CrashReport], *, sudo_password: str | None = None
+    ) -> DeleteResult:
+        """Delete the given crash dumps."""
+        return await self.parser.delete_crashes(crashes, sudo_password=sudo_password)
+
+    async def remove_crashes(self, crash_ids: set[str]) -> None:
+        """Remove crashes from the in-memory list without re-reading coredumpctl."""
+        self.crashes = [crash for crash in self.crashes if crash.id not in crash_ids]
+        crash_list_screen = self.get_screen("crash_list")
+        if isinstance(crash_list_screen, CrashListScreen):
+            await crash_list_screen.update_crashes(self.crashes)
 
     def action_search(self) -> None:
         """Focus search in crash list."""

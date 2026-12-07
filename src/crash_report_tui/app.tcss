@@ -151,3 +151,37 @@ Header {
     background: $surface;
     border-bottom: solid $primary;
 }
+
+DeleteConfirmScreen,
+SudoPasswordScreen {
+    align: center middle;
+    background: $background 60%;
+}
+
+#delete_dialog,
+#sudo_dialog {
+    width: 68;
+    height: auto;
+    padding: 1 2;
+    border: thick $error;
+    background: $surface;
+}
+
+.dialog-title {
+    text-style: bold;
+    color: $primary;
+    margin-bottom: 1;
+}
+
+.dialog-message {
+    margin-bottom: 1;
+}
+
+.dialog-buttons {
+    height: auto;
+    align: right middle;
+}
+
+.dialog-buttons Button {
+    margin-left: 1;
+}

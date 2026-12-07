@@ -10,6 +10,7 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,15 @@ class CoreDumpParseError(Exception):
     """Raised when parsing a crash report fails."""
 
     pass
+
+
+@dataclass
+class DeleteResult:
+    """Outcome of deleting one or more crash dumps."""
+
+    deleted: list[CrashReport] = field(default_factory=list)
+    failed: list[tuple[CrashReport, str]] = field(default_factory=list)
+    needs_password: bool = False
 
 
 class Parser:
@@ -107,12 +117,20 @@ class Parser:
         crashes = []
         for entry in data:
             try:
+                if self._entry_is_missing(entry):
+                    continue
                 crashes.append(self._parse_list_entry(entry))
             except Exception:
                 # Skip malformed entries rather than failing the whole list.
                 continue
 
         return crashes
+
+    @classmethod
+    def _entry_is_missing(cls, entry: dict[str, Any]) -> bool:
+        """Return True when coredumpctl reports that the core file is gone."""
+        corefile = str(cls._field(entry, "corefile", "COREFILE", default="")).strip()
+        return corefile.lower() == "missing"
 
     @staticmethod
     def _field(entry: dict[str, Any], *names: str, default: Any = None) -> Any:
@@ -235,6 +253,147 @@ class Parser:
         if result is None or result.returncode != 0:
             return None
         return result.stdout
+
+    async def _get_info_for_crash(self, crash: CrashReport) -> str | None:
+        """Return coredumpctl info narrowed down to the crash's boot and PID."""
+        args = ["info"]
+        if crash.boot_id:
+            args.append(f"_BOOT_ID={crash.boot_id}")
+        args.append(str(crash.pid))
+        result = await self._run([self.coredumpctl_path, *args], timeout=30)
+        if result is not None and result.returncode == 0 and result.stdout.strip():
+            return result.stdout
+        return await self._get_info(crash.pid)
+
+    @staticmethod
+    def _parse_storage_paths(info: str) -> list[Path]:
+        """Extract core file paths from coredumpctl info output."""
+        paths: list[Path] = []
+        for line in info.splitlines():
+            match = re.match(r"^\s*Storage:\s*(.+?)\s*$", line)
+            if not match:
+                continue
+            raw = re.sub(r"\s+\((?:present|missing)\)\s*$", "", match.group(1)).strip()
+            if raw and raw not in ("n/a", "none", "-"):
+                paths.append(Path(raw))
+        return paths
+
+    @staticmethod
+    def _core_timestamp_usec(path: Path) -> int | None:
+        """Return the timestamp embedded in a systemd core dump filename."""
+        for part in reversed(path.name.split(".")):
+            if part.isdigit() and len(part) >= 16:
+                return int(part)
+        return None
+
+    async def get_storage_path(self, crash: CrashReport) -> Path | None:
+        """Locate the stored core file that belongs to a crash report."""
+        if crash.core_path is not None:
+            return crash.core_path
+
+        info = await self._get_info_for_crash(crash)
+        if info is None:
+            return None
+
+        paths = self._parse_storage_paths(info)
+        if not paths:
+            return None
+        if len(paths) == 1:
+            return paths[0]
+
+        crash_usec = int(crash.timestamp.timestamp() * 1_000_000)
+        return min(
+            paths,
+            key=lambda path: abs(
+                (self._core_timestamp_usec(path) or crash_usec) - crash_usec
+            ),
+        )
+
+    async def delete_crashes(
+        self, crashes: list[CrashReport], *, sudo_password: str | None = None
+    ) -> DeleteResult:
+        """Delete the core files for the given crashes.
+
+        Core files are normally owned by root, so a passwordless sudo or a
+        supplied sudo password is used as a fallback.
+        """
+        result = DeleteResult()
+        pending: list[tuple[CrashReport, Path]] = []
+
+        for crash in crashes:
+            path = await self.get_storage_path(crash)
+            if path is None:
+                result.failed.append((crash, "Could not locate the core file"))
+                continue
+            try:
+                path.unlink(missing_ok=True)
+            except PermissionError:
+                pending.append((crash, path))
+            except OSError as exc:
+                result.failed.append((crash, str(exc)))
+            else:
+                result.deleted.append(crash)
+
+        if not pending:
+            return result
+
+        paths = [path for _, path in pending]
+        if sudo_password is None:
+            ok, error = await self._sudo_rm(paths, password=None)
+            if ok:
+                result.deleted.extend(crash for crash, _ in pending)
+            else:
+                result.needs_password = True
+                result.failed.extend(
+                    (crash, error or "Root privileges required")
+                    for crash, _ in pending
+                )
+            return result
+
+        ok, error = await self._sudo_rm(paths, password=sudo_password)
+        if ok:
+            result.deleted.extend(crash for crash, _ in pending)
+        else:
+            result.failed.extend(
+                (crash, error or "Failed to delete core file") for crash, _ in pending
+            )
+        return result
+
+    async def _sudo_rm(
+        self, paths: list[Path], *, password: str | None
+    ) -> tuple[bool, str]:
+        """Remove paths with sudo, optionally feeding a password on stdin."""
+        if not paths:
+            return True, ""
+        if shutil.which("sudo") is None:
+            return False, "sudo is not installed"
+
+        args = ["sudo"]
+        input_data: str | None = None
+        if password is None:
+            args.append("-n")
+        else:
+            args.extend(["-k", "-S", "-p", ""])
+            input_data = f"{password}\n"
+        args.extend(["--", "rm", "-f", "--", *(str(path) for path in paths)])
+
+        def run() -> subprocess.CompletedProcess[str]:
+            return subprocess.run(
+                args,
+                capture_output=True,
+                text=True,
+                timeout=60,
+                input=input_data,
+            )
+
+        try:
+            completed = await asyncio.to_thread(run)
+        except (subprocess.SubprocessError, OSError) as exc:
+            return False, str(exc)
+
+        if completed.returncode == 0:
+            return True, ""
+        return False, (completed.stderr or completed.stdout or "").strip()
 
     def _apply_info(self, crash: CrashReport, info: str) -> None:
         """Enrich a crash report with metadata from coredumpctl info."""
