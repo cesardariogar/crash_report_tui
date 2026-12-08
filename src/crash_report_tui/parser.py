@@ -554,7 +554,7 @@ class Parser:
 
     async def _extract_core(self, pid: int) -> Path | None:
         """Extract a decompressed core file to a temporary path."""
-        fd, name = tempfile.mkstemp(prefix="crash-report-tui-", suffix=".core")
+        fd, name = tempfile.mkstemp(prefix="crashreport-", suffix=".core")
         os.close(fd)
         path = Path(name)
 

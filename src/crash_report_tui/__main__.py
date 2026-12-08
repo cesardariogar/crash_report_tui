@@ -1,4 +1,4 @@
-"""Entry point for crash-report-tui."""
+"""Entry point for crashreport."""
 
 from crash_report_tui.app import CrashReportApp
 
