@@ -2,11 +2,6 @@
 
 A Terminal User Interface (TUI) for browsing and analyzing Linux crash reports from systemd-coredump.
 
-<img width="1359" height="722" alt="image" src="https://github.com/user-attachments/assets/f77f821b-85c9-4064-b098-996183fd17b8" />
-
-<img width="1359" height="722" alt="image" src="https://github.com/user-attachments/assets/e519cb09-81f8-4c72-9d62-613077d20480" />
-
-
 ## Features
 
 - **Crash List**: Browse all crashes with filtering and search
@@ -18,7 +13,9 @@ A Terminal User Interface (TUI) for browsing and analyzing Linux crash reports f
 
 ## Screenshots
 
-*(TBD)*
+<img width="1359" height="722" alt="image" src="https://github.com/user-attachments/assets/f77f821b-85c9-4064-b098-996183fd17b8" />
+
+<img width="1359" height="722" alt="image" src="https://github.com/user-attachments/assets/e519cb09-81f8-4c72-9d62-613077d20480" />
 
 ## Installation
 
