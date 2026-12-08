@@ -10,6 +10,7 @@ from textual.app import App
 
 from crash_report_tui.app import CrashReportApp
 from crash_report_tui.models import CrashReport, SignalInfo
+from crash_report_tui.parser import DeleteResult
 from crash_report_tui.screens.crash_list import CrashListScreen
 
 
@@ -133,6 +134,58 @@ async def test_get_selected_crash(app: CrashReportApp, sample_crashes: list[Cras
 
     assert selected is not None
     assert selected.pid == 10002
+
+
+@pytest.mark.asyncio
+async def test_toggle_mark(
+    app: CrashReportApp, sample_crashes: list[CrashReport]
+) -> None:
+    """Space marks and unmarks the selected crash."""
+    screen = app.get_screen("crash_list")
+    app.crashes = list(sample_crashes)
+    await screen.update_crashes(sample_crashes)
+
+    table = screen.query_one("#crash_table")
+    table.move_cursor(row=0)
+
+    screen.action_toggle_mark()
+    assert sample_crashes[0].id in screen.marked
+    assert table.get_row_at(0)[0] == "☑"
+    assert "1 marked" in screen.query_one("#status_bar").render().plain
+
+    screen.action_toggle_mark()
+    assert screen.marked == set()
+    assert table.get_row_at(0)[0] == "☐"
+
+
+@pytest.mark.asyncio
+async def test_delete_marked(
+    app: CrashReportApp,
+    sample_crashes: list[CrashReport],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deleting marked crashes removes them from the app and table."""
+    screen = app.get_screen("crash_list")
+    app.crashes = list(sample_crashes)
+    await screen.update_crashes(sample_crashes)
+
+    table = screen.query_one("#crash_table")
+    table.move_cursor(row=0)
+    screen.action_toggle_mark()
+
+    async def fake_delete(
+        crashes: list[CrashReport], *, sudo_password: bytearray | None = None
+    ) -> DeleteResult:
+        return DeleteResult(deleted=list(crashes))
+
+    monkeypatch.setattr(app.parser, "delete_crashes", fake_delete)
+    app.push_screen_wait = AsyncMock(return_value=True)  # type: ignore[method-assign]
+
+    screen.action_delete_marked()
+    await app.pilot.pause()  # type: ignore[attr-defined]
+
+    assert sample_crashes[0].id not in {crash.id for crash in app.crashes}
+    assert table.row_count == 4
 
 
 @pytest.mark.asyncio

@@ -13,6 +13,7 @@ from textual.widgets import DataTable, Footer, Header, Input, Label, Static
 from crash_report_tui.models import CrashReport
 from crash_report_tui.parser import DeleteResult
 from crash_report_tui.screens.dialogs import DeleteConfirmScreen, SudoPasswordScreen
+from crash_report_tui.utils import wipe_bytearray
 from crash_report_tui.widgets.crash_table import CrashTable
 
 
@@ -24,7 +25,7 @@ class CrashReportAppProtocol(Protocol):
     async def action_refresh(self) -> None: ...
 
     async def delete_crashes(
-        self, crashes: list[CrashReport], *, sudo_password: str | None = None
+        self, crashes: list[CrashReport], *, sudo_password: bytearray | None = None
     ) -> DeleteResult: ...
 
     async def remove_crashes(self, crash_ids: set[str]) -> None: ...
@@ -185,7 +186,10 @@ class CrashListScreen(Screen):
             remaining = [crash for crash, _ in result.failed]
             password = await self.app.push_screen_wait(SudoPasswordScreen())
             if password is not None:
-                retry = await app.delete_crashes(remaining, sudo_password=password)
+                try:
+                    retry = await app.delete_crashes(remaining, sudo_password=password)
+                finally:
+                    wipe_bytearray(password)
                 result.deleted.extend(retry.deleted)
                 result.failed = retry.failed
 

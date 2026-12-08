@@ -48,7 +48,7 @@ class DeleteConfirmScreen(ModalScreen[bool]):
         self.dismiss(event.button.id == "confirm_delete")
 
 
-class SudoPasswordScreen(ModalScreen[str | None]):
+class SudoPasswordScreen(ModalScreen[bytearray | None]):
     """Ask for a sudo password when the core files are owned by root."""
 
     BINDINGS = [("escape", "cancel", "Cancel")]
@@ -75,12 +75,27 @@ class SudoPasswordScreen(ModalScreen[str | None]):
     def _focus_password(self) -> None:
         self.query_one("#sudo_password", Input).focus()
 
+    def _clear_input(self) -> None:
+        self.query_one("#sudo_password", Input).value = ""
+
     def action_cancel(self) -> None:
+        self._clear_input()
         self.dismiss(None)
 
     def _submit(self) -> None:
-        password = self.query_one("#sudo_password", Input).value
-        self.dismiss(password or None)
+        input_widget = self.query_one("#sudo_password", Input)
+        password = input_widget.value
+        self._clear_input()
+        if "\n" in password or "\x00" in password:
+            self.notify(
+                "Password must not contain control characters",
+                severity="error",
+            )
+            self.call_after_refresh(self._focus_password)
+            return
+        data = bytearray(password.encode("utf-8")) if password else None
+        del password
+        self.dismiss(data)
 
     @on(Input.Submitted, "#sudo_password")
     def on_input_submitted(self, event: Input.Submitted) -> None:
@@ -91,4 +106,4 @@ class SudoPasswordScreen(ModalScreen[str | None]):
         if event.button.id == "confirm_sudo":
             self._submit()
         else:
-            self.dismiss(None)
+            self.action_cancel()

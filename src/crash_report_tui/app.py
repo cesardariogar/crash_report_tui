@@ -9,6 +9,7 @@ from crash_report_tui.models import CrashReport
 from crash_report_tui.parser import DeleteResult, Parser
 from crash_report_tui.screens.crash_detail import CrashDetailScreen
 from crash_report_tui.screens.crash_list import CrashListScreen
+from crash_report_tui.utils import harden_process_memory
 
 
 class CrashReportApp(App):
@@ -40,6 +41,7 @@ class CrashReportApp(App):
 
     async def on_mount(self) -> None:
         """Initialize the app and load crashes."""
+        harden_process_memory()
         self.push_screen("crash_list")
         await self.refresh_crashes()
 
@@ -72,7 +74,7 @@ class CrashReportApp(App):
         await self.refresh_crashes()
 
     async def delete_crashes(
-        self, crashes: list[CrashReport], *, sudo_password: str | None = None
+        self, crashes: list[CrashReport], *, sudo_password: bytearray | None = None
     ) -> DeleteResult:
         """Delete the given crash dumps."""
         return await self.parser.delete_crashes(crashes, sudo_password=sudo_password)

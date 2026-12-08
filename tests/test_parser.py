@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from datetime import datetime
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -147,6 +149,256 @@ async def test_list_crashes_json_decode_error(parser: Parser) -> None:
         with pytest.raises(Exception) as exc_info:
             await parser.list_crashes()
         assert "Failed to parse coredumpctl JSON" in str(exc_info.value)
+
+
+@pytest.mark.asyncio
+async def test_list_crashes_hides_missing_cores(parser: Parser) -> None:
+    """Entries whose core file was deleted are hidden from the list."""
+    entries = [
+        {
+            "pid": 1,
+            "time": 1699900000000000,
+            "sig": 11,
+            "exe": "/bin/present",
+            "corefile": "present",
+        },
+        {
+            "pid": 2,
+            "time": 1699900000000001,
+            "sig": 11,
+            "exe": "/bin/missing",
+            "corefile": "missing",
+        },
+    ]
+    with patch("subprocess.run") as mock_run:
+        mock_run.return_value = MagicMock(
+            stdout=json.dumps(entries),
+            stderr="",
+            returncode=0,
+        )
+
+        crashes = await parser.list_crashes()
+
+    assert [crash.pid for crash in crashes] == [1]
+
+
+def test_parse_storage_paths(parser: Parser) -> None:
+    """Storage entries are extracted without their present/missing suffix."""
+    info = """       Storage: /var/lib/systemd/coredump/core.foo.1000.boot.1.2.zst (present)
+       Storage: /var/lib/systemd/coredump/core.bar.1000.boot.2.3.zst (missing)
+       Storage: n/a
+    """
+
+    paths = parser._parse_storage_paths(info)
+
+    assert paths == [
+        Path("/var/lib/systemd/coredump/core.foo.1000.boot.1.2.zst"),
+        Path("/var/lib/systemd/coredump/core.bar.1000.boot.2.3.zst"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_storage_path_only_accepts_core_directory(tmp_path: Path) -> None:
+    """Core paths outside the configured coredump directory are rejected."""
+    core_dir = tmp_path / "coredump"
+    core_dir.mkdir()
+    core = core_dir / "core.foo.1000.boot.123.1796328174000000.zst"
+    core.write_bytes(b"core")
+    outside = tmp_path / "outside"
+    outside.write_bytes(b"not a core")
+    link = core_dir / "core.link"
+    link.symlink_to(outside)
+    symlink_dir = tmp_path / "sneaky"
+    symlink_dir.symlink_to(core_dir)
+
+    parser = Parser(coredump_dir=core_dir)
+    crash = CrashReport(
+        id="x",
+        pid=123,
+        tid=123,
+        uid=1000,
+        gid=1000,
+        executable="foo",
+        timestamp=datetime.now(),
+        boot_id="boot",
+        machine_id="machine",
+        signal=SignalInfo(number=11, name="SIGSEGV", description="Segfault"),
+        core_path=core,
+    )
+
+    assert await parser.get_storage_path(crash) == core
+
+    crash.core_path = outside
+    assert await parser.get_storage_path(crash) is None
+
+    crash.core_path = link
+    assert await parser.get_storage_path(crash) is None
+
+    crash.core_path = symlink_dir / core.name
+    assert await parser.get_storage_path(crash) is None
+
+
+def test_core_timestamp_usec(parser: Parser) -> None:
+    """The timestamp is read from a systemd core file name."""
+    path = Path("/tmp/core.foo.1000.boot.123.1796328174000000.zst")
+    assert parser._core_timestamp_usec(path) == 1796328174000000
+    assert parser._core_timestamp_usec(Path("/tmp/core.foo")) is None
+
+
+@pytest.mark.asyncio
+async def test_delete_crashes_direct(parser: Parser, tmp_path: Path) -> None:
+    """A writable core file is removed without sudo."""
+    parser.coredump_dir = tmp_path
+    core = tmp_path / "core.foo.1000.boot.123.1796328174000000.zst"
+    core.write_bytes(b"core")
+    crash = CrashReport(
+        id="x",
+        pid=123,
+        tid=123,
+        uid=1000,
+        gid=1000,
+        executable="foo",
+        timestamp=datetime.now(),
+        boot_id="boot",
+        machine_id="machine",
+        signal=SignalInfo(number=11, name="SIGSEGV", description="Segfault"),
+        core_path=core,
+    )
+
+    result = await parser.delete_crashes([crash])
+
+    assert result.deleted == [crash]
+    assert result.failed == []
+    assert not result.needs_password
+    assert not core.exists()
+
+
+@pytest.mark.asyncio
+async def test_delete_crashes_requires_password(
+    parser: Parser, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Root-owned cores request a password after passwordless sudo fails."""
+    parser.coredump_dir = tmp_path
+    core = tmp_path / "core.foo.1000.boot.123.1796328174000000.zst"
+    core.write_bytes(b"core")
+    crash = CrashReport(
+        id="x",
+        pid=123,
+        tid=123,
+        uid=1000,
+        gid=1000,
+        executable="foo",
+        timestamp=datetime.now(),
+        boot_id="boot",
+        machine_id="machine",
+        signal=SignalInfo(number=11, name="SIGSEGV", description="Segfault"),
+        core_path=core,
+    )
+
+    def deny_unlink(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("root-owned")
+
+    async def fake_sudo(
+        paths: list[Path], *, password: bytearray | None
+    ) -> tuple[bool, str]:
+        return False, "sudo: a password is required"
+
+    monkeypatch.setattr(Path, "unlink", deny_unlink)
+    monkeypatch.setattr(parser, "_sudo_rm", fake_sudo)
+
+    result = await parser.delete_crashes([crash])
+
+    assert result.deleted == []
+    assert result.needs_password
+    assert len(result.failed) == 1
+
+
+@pytest.mark.asyncio
+async def test_delete_crashes_with_password(
+    parser: Parser, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Supplying a sudo password deletes the pending core files."""
+    parser.coredump_dir = tmp_path
+    core = tmp_path / "core.foo.1000.boot.123.1796328174000000.zst"
+    core.write_bytes(b"core")
+    crash = CrashReport(
+        id="x",
+        pid=123,
+        tid=123,
+        uid=1000,
+        gid=1000,
+        executable="foo",
+        timestamp=datetime.now(),
+        boot_id="boot",
+        machine_id="machine",
+        signal=SignalInfo(number=11, name="SIGSEGV", description="Segfault"),
+        core_path=core,
+    )
+
+    def deny_unlink(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("root-owned")
+
+    async def fake_sudo(
+        paths: list[Path], *, password: bytearray | None
+    ) -> tuple[bool, str]:
+        assert password == bytearray(b"secret")
+        return True, ""
+
+    monkeypatch.setattr(Path, "unlink", deny_unlink)
+    monkeypatch.setattr(parser, "_sudo_rm", fake_sudo)
+
+    result = await parser.delete_crashes([crash], sudo_password=bytearray(b"secret"))
+
+    assert result.deleted == [crash]
+    assert result.failed == []
+    assert not result.needs_password
+
+
+@pytest.mark.asyncio
+async def test_sudo_rm_keeps_password_off_command_line(
+    parser: Parser, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The sudo password is passed through stdin, never argv."""
+    captured: dict[str, object] = {}
+
+    def fake_run(args: list[str], **kwargs: object) -> MagicMock:
+        input_data = kwargs.get("input")
+        captured["args"] = args
+        captured["env"] = kwargs.get("env")
+        captured["input_object"] = input_data
+        captured["input"] = (
+            bytes(input_data) if isinstance(input_data, bytearray) else input_data
+        )
+        return MagicMock(returncode=0, stdout=b"", stderr=b"")
+
+    parser.sudo_path = "/usr/bin/sudo"
+    monkeypatch.setattr(subprocess, "run", fake_run)
+
+    ok, error = await parser._sudo_rm(
+        [Path("/tmp/core.test")], password=bytearray(b"secret")
+    )
+
+    assert ok
+    assert error == ""
+    assert captured["args"][0] == "/usr/bin/sudo"
+    assert "secret" not in captured["args"]
+    assert captured["input"] == b"secret\n"
+    assert captured["input_object"] == bytearray(b"\x00" * 7)
+    assert captured["env"]["PATH"] == "/usr/bin:/bin"
+    assert "-S" in captured["args"]
+
+
+@pytest.mark.asyncio
+async def test_sudo_rm_rejects_newline_password(parser: Parser) -> None:
+    """A password containing a newline is rejected before sudo is invoked."""
+    parser.sudo_path = "/usr/bin/sudo"
+
+    ok, error = await parser._sudo_rm(
+        [Path("/tmp/core.test")], password=bytearray(b"bad\npassword")
+    )
+
+    assert not ok
+    assert error == "Invalid sudo password"
 
 
 def test_parse_eu_stack_output(parser: Parser) -> None:

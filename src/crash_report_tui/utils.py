@@ -47,6 +47,30 @@ def format_timestamp(timestamp: datetime, relative: bool = True) -> str:
     return timestamp.strftime("%Y-%m-%d %H:%M:%S")
 
 
+def wipe_bytearray(buffer: bytearray) -> None:
+    """Best-effort overwrite of a mutable secret buffer."""
+    for index in range(len(buffer)):
+        buffer[index] = 0
+
+
+def harden_process_memory() -> None:
+    """Disable core dumps and make the process non-dumpable where possible."""
+    try:
+        import resource
+
+        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    except (ImportError, OSError, ValueError):
+        pass
+
+    try:
+        import ctypes
+
+        libc = ctypes.CDLL(None, use_errno=True)
+        libc.prctl(4, 0, 0, 0, 0)  # PR_SET_DUMPABLE
+    except (OSError, AttributeError):
+        pass
+
+
 def truncate(text: str, max_length: int, suffix: str = "…") -> str:
     """Truncate text to max length."""
     if len(text) <= max_length:

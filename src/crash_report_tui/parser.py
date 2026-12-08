@@ -8,6 +8,7 @@ import os
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
@@ -23,9 +24,34 @@ from crash_report_tui.models import (
     SignalInfo,
     StackFrame,
 )
+from crash_report_tui.utils import wipe_bytearray
 
 _INFO_REGISTERS_MARKER = "__CRASH_TUI_REGISTERS__"
 _INFO_MAPS_MARKER = "__CRASH_TUI_MAPS__"
+
+_DEFAULT_COREDUMP_DIR = Path("/var/lib/systemd/coredump")
+_SUDO_CANDIDATES = ("/usr/bin/sudo", "/bin/sudo", "/usr/sbin/sudo", "/sbin/sudo")
+_RM_CANDIDATES = ("/usr/bin/rm", "/bin/rm")
+
+
+def _trusted_binary(candidates: tuple[str, ...]) -> str | None:
+    """Return the first root-owned, non-writable executable from fixed paths."""
+    for candidate in candidates:
+        path = Path(candidate)
+        if not path.is_absolute():
+            continue
+        try:
+            info = path.stat()
+        except OSError:
+            continue
+        if (
+            stat.S_ISREG(info.st_mode)
+            and info.st_uid == 0
+            and not (info.st_mode & 0o022)
+            and os.access(path, os.X_OK)
+        ):
+            return str(path)
+    return None
 
 
 class CoreDumpParseError(Exception):
@@ -46,8 +72,21 @@ class DeleteResult:
 class Parser:
     """Parse crash reports from systemd-coredump."""
 
-    def __init__(self, coredumpctl_path: str = "coredumpctl") -> None:
+    def __init__(
+        self,
+        coredumpctl_path: str = "coredumpctl",
+        *,
+        coredump_dir: Path | str = _DEFAULT_COREDUMP_DIR,
+        sudo_path: str | None = None,
+    ) -> None:
         self.coredumpctl_path = coredumpctl_path
+        self.coredump_dir = Path(coredump_dir).absolute()
+        self.sudo_path = (
+            _trusted_binary((sudo_path,))
+            if sudo_path
+            else _trusted_binary(_SUDO_CANDIDATES)
+        )
+        self.rm_path = _trusted_binary(_RM_CANDIDATES)
         self._has_eu_stack = shutil.which("eu-stack") is not None
         self._has_gdb = shutil.which("gdb") is not None
 
@@ -265,6 +304,16 @@ class Parser:
             return result.stdout
         return await self._get_info(crash.pid)
 
+    def _is_safe_core_path(self, path: Path) -> bool:
+        """Return True only for regular core files directly in the core directory."""
+        try:
+            if path.parent != self.coredump_dir:
+                return False
+            info = path.lstat()
+        except OSError:
+            return False
+        return stat.S_ISREG(info.st_mode) and path.name.startswith("core.")
+
     @staticmethod
     def _parse_storage_paths(info: str) -> list[Path]:
         """Extract core file paths from coredumpctl info output."""
@@ -289,13 +338,15 @@ class Parser:
     async def get_storage_path(self, crash: CrashReport) -> Path | None:
         """Locate the stored core file that belongs to a crash report."""
         if crash.core_path is not None:
-            return crash.core_path
+            return crash.core_path if self._is_safe_core_path(crash.core_path) else None
 
         info = await self._get_info_for_crash(crash)
         if info is None:
             return None
 
-        paths = self._parse_storage_paths(info)
+        paths = [
+            path for path in self._parse_storage_paths(info) if self._is_safe_core_path(path)
+        ]
         if not paths:
             return None
         if len(paths) == 1:
@@ -310,7 +361,7 @@ class Parser:
         )
 
     async def delete_crashes(
-        self, crashes: list[CrashReport], *, sudo_password: str | None = None
+        self, crashes: list[CrashReport], *, sudo_password: bytearray | None = None
     ) -> DeleteResult:
         """Delete the core files for the given crashes.
 
@@ -359,41 +410,62 @@ class Parser:
             )
         return result
 
+    @staticmethod
+    def _sudo_environment() -> dict[str, str]:
+        """Build a minimal environment for the setuid sudo helper."""
+        env = {"PATH": "/usr/bin:/bin"}
+        for name in ("LANG", "LC_ALL", "LC_CTYPE"):
+            value = os.environ.get(name)
+            if value:
+                env[name] = value
+        return env
+
     async def _sudo_rm(
-        self, paths: list[Path], *, password: str | None
+        self, paths: list[Path], *, password: bytearray | None
     ) -> tuple[bool, str]:
         """Remove paths with sudo, optionally feeding a password on stdin."""
         if not paths:
             return True, ""
-        if shutil.which("sudo") is None:
-            return False, "sudo is not installed"
+        if self.sudo_path is None:
+            return False, "sudo is not installed in a trusted location"
+        if self.rm_path is None:
+            return False, "rm is not installed in a trusted location"
+        if password is not None and (
+            not password or b"\n" in password or b"\x00" in password
+        ):
+            return False, "Invalid sudo password"
 
-        args = ["sudo"]
-        input_data: str | None = None
+        args = [self.sudo_path]
+        input_data: bytearray | None = None
         if password is None:
             args.append("-n")
         else:
             args.extend(["-k", "-S", "-p", ""])
-            input_data = f"{password}\n"
-        args.extend(["--", "rm", "-f", "--", *(str(path) for path in paths)])
+            input_data = bytearray(password)
+            input_data.extend(b"\n")
+        args.extend(["--", self.rm_path, "-f", "--", *(str(path) for path in paths)])
 
-        def run() -> subprocess.CompletedProcess[str]:
+        def run() -> subprocess.CompletedProcess[bytes]:
             return subprocess.run(
                 args,
                 capture_output=True,
-                text=True,
                 timeout=60,
                 input=input_data,
+                env=self._sudo_environment(),
             )
 
         try:
             completed = await asyncio.to_thread(run)
         except (subprocess.SubprocessError, OSError) as exc:
             return False, str(exc)
+        finally:
+            if input_data is not None:
+                wipe_bytearray(input_data)
 
         if completed.returncode == 0:
             return True, ""
-        return False, (completed.stderr or completed.stdout or "").strip()
+        output = completed.stderr or completed.stdout or b""
+        return False, output.decode(errors="replace").strip()
 
     def _apply_info(self, crash: CrashReport, info: str) -> None:
         """Enrich a crash report with metadata from coredumpctl info."""

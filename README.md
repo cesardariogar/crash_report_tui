@@ -11,6 +11,7 @@ A Terminal User Interface (TUI) for browsing and analyzing Linux crash reports f
 - **Crash List**: Browse all crashes with filtering and search
 - **Detailed View**: Stack traces, registers, memory maps, and metadata
 - **Signal Analysis**: Human-readable signal descriptions
+- **Cleanup**: Mark and delete individual core dumps, or delete them all
 - **Keyboard-driven**: Arrow-key navigation, Enter, Escape, / for search
 - **Real-time**: Refresh to pick up new crashes
 
@@ -66,6 +67,9 @@ python -m crash_report_tui
 |-----|--------|
 | `↑` / `↓` | Navigate crash list |
 | `Enter` | View crash details |
+| `Space` | Mark/unmark the selected crash |
+| `x` | Delete marked crashes |
+| `X` | Delete all crashes |
 | `/` | Search/filter crashes |
 | `Escape` | Clear search / Go back |
 | `r` | Refresh crash list |
@@ -79,6 +83,26 @@ In detail view:
 | `c` | Copy stack trace to clipboard |
 | `Escape` | Back to crash list |
 
+### Deleting crash dumps
+
+Core files are owned by root on most systems. Deleting them therefore requires
+either passwordless `sudo` or entering your sudo password in the confirmation
+dialog. Deletion cannot be undone.
+
+Only regular files with a `core.` prefix directly inside
+`/var/lib/systemd/coredump` are eligible for deletion; symlinks and paths outside
+that directory are rejected. `sudo` and `rm` are invoked from fixed trusted
+paths with a minimal environment. The password is sent on stdin, held in a
+mutable buffer, and wiped on a best-effort basis after use. The app also disables
+its own core dumps before accepting a password. These measures reduce exposure
+but cannot guarantee that copies never remain in memory owned by Python, Textual,
+`sudo`, or the kernel.
+
+`coredumpctl` reads crash metadata from the systemd journal, and the journal
+does not support removing individual entries. Deleting through this app removes
+the core dump file and hides the entry, because `coredumpctl` then reports the
+core as missing. The journal message itself may remain until journal rotation.
+
 ## Architecture
 
 ```
@@ -90,7 +114,8 @@ crash_report_tui/
 │   ├── utils.py         # Helper functions
 │   ├── screens/
 │   │   ├── crash_list.py    # Crash list screen
-│   │   └── crash_detail.py  # Detail view screen
+│   │   ├── crash_detail.py  # Detail view screen
+│   │   └── dialogs.py       # Delete and sudo password dialogs
 │   └── widgets/
 │       └── crash_table.py   # Custom DataTable widget
 └── tests/
