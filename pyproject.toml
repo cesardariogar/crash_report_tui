@@ -40,7 +40,7 @@ dev = [
     "pytest-textual-snapshot>=0.1.0",
 ]
 [project.scripts]
-crash-report-tui = "crash_report_tui.__main__:main"
+crashreport = "crash_report_tui.__main__:main"
 
 [project.urls]
 Homepage = "https://github.com/revenant/crash-report-tui"

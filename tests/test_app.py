@@ -64,6 +64,45 @@ async def test_app_initialization(app: CrashReportApp) -> None:
 
 
 @pytest.mark.asyncio
+async def test_refresh_success_does_not_notify(
+    app: CrashReportApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A successful refresh starts normally without informational popups."""
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_notify(message: str, **kwargs: object) -> None:
+        calls.append((message, kwargs))
+
+    monkeypatch.setattr(app, "notify", fake_notify)
+
+    await app.refresh_crashes()
+
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_refresh_error_notifies(
+    app: CrashReportApp, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refresh failures still raise an error notification."""
+    calls: list[tuple[str, dict[str, object]]] = []
+
+    def fake_notify(message: str, **kwargs: object) -> None:
+        calls.append((message, kwargs))
+
+    async def fail_list() -> list[CrashReport]:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(app, "notify", fake_notify)
+    monkeypatch.setattr(app.parser, "list_crashes", fail_list)
+
+    await app.refresh_crashes()
+
+    assert len(calls) == 1
+    assert calls[0][1]["severity"] == "error"
+
+
+@pytest.mark.asyncio
 async def test_crash_list_screen_mount(
     app: CrashReportApp, sample_crashes: list[CrashReport]
 ) -> None:

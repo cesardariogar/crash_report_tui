@@ -56,7 +56,7 @@ pip install -e ".[dev]"
 
 ```bash
 # Run the TUI
-crash-report-tui
+crashreport
 
 # Or run directly
 python -m crash_report_tui
