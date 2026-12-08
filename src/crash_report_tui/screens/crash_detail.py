@@ -244,4 +244,3 @@ class CrashDetailScreen(Screen):
 
         text = "\n".join(lines)
         self.app.copy_to_clipboard(text)
-        self.notify("Stack trace copied to clipboard", title="Copied")

@@ -51,7 +51,6 @@ class CrashReportApp(App):
             return
 
         self._loading = True
-        self.notify("Loading crashes...", title="Loading", severity="information")
 
         try:
             crashes = await self.parser.list_crashes()
@@ -60,10 +59,6 @@ class CrashReportApp(App):
             crash_list_screen = self.get_screen("crash_list")
             if isinstance(crash_list_screen, CrashListScreen):
                 await crash_list_screen.update_crashes(crashes)
-
-            self.notify(
-                f"Loaded {len(crashes)} crashes", title="Done", severity="information"
-            )
         except Exception as e:
             self.notify(f"Failed to load crashes: {e}", title="Error", severity="error")
         finally:

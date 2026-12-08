@@ -205,12 +205,6 @@ class CrashListScreen(Screen):
                 title="Delete",
                 severity="error",
             )
-        else:
-            self.notify(
-                f"Deleted {len(result.deleted)} crash dump(s)",
-                title="Deleted",
-                severity="information",
-            )
 
     def action_focus_search(self) -> None:
         """Focus the search input."""
