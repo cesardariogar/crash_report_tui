@@ -44,8 +44,8 @@ sudo apt install systemd-coredump elfutils gdb
 ### Install from source
 
 ```bash
-git clone https://github.com/revenant/crash-report-tui
-cd crash-report-tui
+git clone https://github.com/cesardariogar/crash_report_tui.git
+cd crash_report_tui
 pip install -e ".[dev]"
 ```
 

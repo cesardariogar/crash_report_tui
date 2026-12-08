@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "crash-report-tui"
-version = "0.1.0"
+version = "0.2.0a1"
 description = "TUI for browsing and analyzing systemd-coredump crash reports"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -43,9 +43,9 @@ dev = [
 crashreport = "crash_report_tui.__main__:main"
 
 [project.urls]
-Homepage = "https://github.com/revenant/crash-report-tui"
-Repository = "https://github.com/revenant/crash-report-tui"
-Issues = "https://github.com/revenant/crash-report-tui/issues"
+Homepage = "https://github.com/cesardariogar/crash_report_tui"
+Repository = "https://github.com/cesardariogar/crash_report_tui"
+Issues = "https://github.com/cesardariogar/crash_report_tui/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]
